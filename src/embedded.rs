@@ -83,7 +83,6 @@ extern "C" {
     fn cap_send_focus_in(s: *mut CapSession, lock_flags: u32);
     fn cap_send_ctrl_alt_del(s: *mut CapSession);
     fn cap_request_resize(s: *mut CapSession, w: u32, h: u32, scale: u32);
-    fn cap_suppress_output(s: *mut CapSession, suppress: c_int);
     fn cap_clip_announce(s: *mut CapSession, text: c_int, image: c_int, files: c_int);
     fn cap_clip_request(s: *mut CapSession, kind: c_int);
     fn cap_clip_provide(s: *mut CapSession, kind: c_int, data: *const u8, len: usize);
@@ -299,6 +298,9 @@ pub struct Inner {
     status: gtk::Box,
     status_label: gtk::Label,
     fullscreen_btn: gtk::ToggleButton,
+    native_btn: gtk::ToggleButton,
+    banner: adw::Banner,
+    fit_check: RefCell<Option<glib::SourceId>>,
 
     texture: RefCell<Option<gdk::Texture>>,
     view_size: Cell<(i32, i32)>,
@@ -348,6 +350,10 @@ impl EmbeddedSession {
             .icon_name("view-fullscreen-symbolic")
             .tooltip_text("Tela cheia (F11)")
             .build();
+        let native_btn = gtk::ToggleButton::builder()
+            .icon_name("zoom-original-symbolic")
+            .tooltip_text("Tamanho real (1:1)")
+            .build();
         let menu = gio::Menu::new();
         let s1 = gio::Menu::new();
         s1.append(Some("Enviar Ctrl+Alt+Del"), Some("session.cad"));
@@ -365,6 +371,7 @@ impl EmbeddedSession {
         header.pack_end(&disconnect);
         header.pack_end(&menu_btn);
         header.pack_end(&fullscreen_btn);
+        header.pack_end(&native_btn);
 
         let picture = RdpView::new();
         picture.add_css_class("rdp-view");
@@ -381,14 +388,30 @@ impl EmbeddedSession {
         status.append(&spinner);
         status.append(&status_label);
 
+        let scrolled = gtk::ScrolledWindow::builder()
+            .child(&picture)
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
         let overlay = gtk::Overlay::new();
-        overlay.set_child(Some(&picture));
+        overlay.set_child(Some(&scrolled));
         overlay.add_overlay(&status);
         overlay.add_css_class("rdp-surface");
 
+        let banner = adw::Banner::builder()
+            .title("O servidor não acompanha o tamanho da janela, e a imagem está sendo reduzida. Para nitidez total, use a tela cheia ou o tamanho real.")
+            .button_label("Tamanho real")
+            .revealed(false)
+            .build();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&banner);
+        content.append(&overlay);
+
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&overlay));
+        toolbar.set_content(Some(&content));
 
         let page = adw::NavigationPage::builder()
             .title(conn.display_name())
@@ -414,6 +437,9 @@ impl EmbeddedSession {
             status,
             status_label,
             fullscreen_btn,
+            native_btn,
+            banner,
+            fit_check: RefCell::new(None),
             texture: RefCell::new(None),
             view_size: Cell::new((0, 0)),
             last_layout: Cell::new((0, 0, 0)),
@@ -675,7 +701,10 @@ impl EmbeddedSession {
                 let sh = unsafe { &*user };
                 sh.frame_pending.store(false, Ordering::Release);
                 let dirty = sh.dirty.lock().unwrap().take();
-                self.update_frame(dirty);
+                // Detached: skip the copy; a full frame is taken on return.
+                if self.visible.get() {
+                    self.update_frame(dirty);
+                }
             }
             Msg::Resized => {
                 self.texture.borrow_mut().take();
@@ -772,13 +801,36 @@ impl EmbeddedSession {
             }
         }
         let tex = builder.build();
+        let resized = self.texture.borrow().as_ref().map(|t| (t.width(), t.height())) != Some((tex.width(), tex.height()));
         self.picture.set_texture(Some(tex.clone()));
         *self.texture.borrow_mut() = Some(tex);
+        if resized {
+            self.schedule_fit_check();
+        }
     }
 
     /// Widget coordinates -> remote desktop coordinates.
     fn map_point(&self, x: f64, y: f64) -> (i32, i32) {
         self.picture.map_point(x, y)
+    }
+
+    /// If the image keeps being scaled (server ignores resizes, e.g. GNOME
+    /// screen sharing), offer the 1:1 view.
+    fn schedule_fit_check(&self) {
+        if let Some(id) = self.fit_check.borrow_mut().take() {
+            id.remove();
+        }
+        let w = self.weak();
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || {
+            let Some(s) = EmbeddedSession::from_weak(&w) else { return };
+            s.fit_check.borrow_mut().take();
+            let show = s.state() == State::Connected
+                && !s.picture.is_native()
+                && !s.fullscreen_btn.is_active()
+                && !s.picture.fits();
+            s.banner.set_revealed(show);
+        });
+        *self.fit_check.borrow_mut() = Some(id);
     }
 
     // ------------------------------------------------------------------
@@ -788,6 +840,11 @@ impl EmbeddedSession {
         let w = self.weak();
         self.picture.connect_resized(move |width, height| {
             let Some(s) = EmbeddedSession::from_weak(&w) else { return };
+            s.schedule_fit_check();
+            // In 1:1 mode the view takes the remote size: not a window resize.
+            if s.picture.is_native() {
+                return;
+            }
             s.view_size.set((width, height));
             if let Some(c) = s.pending_start.borrow_mut().take() {
                 let s2 = s.clone();
@@ -803,7 +860,7 @@ impl EmbeddedSession {
     }
 
     fn schedule_resize(&self, delay_ms: u64) {
-        if !self.conn.dynamic_resolution || !self.is_running() {
+        if !self.conn.dynamic_resolution || !self.is_running() || self.picture.is_native() {
             return;
         }
         if let Some(id) = self.resize_source.borrow_mut().take() {
@@ -1051,16 +1108,32 @@ impl EmbeddedSession {
         });
 
         let w = self.weak();
+        self.native_btn.connect_toggled(move |b| {
+            let Some(s) = EmbeddedSession::from_weak(&w) else { return };
+            s.picture.set_native(b.is_active());
+            s.banner.set_revealed(false);
+            s.picture.grab_focus();
+        });
+        let w = self.weak();
+        self.banner.connect_button_clicked(move |_| {
+            if let Some(s) = EmbeddedSession::from_weak(&w) {
+                s.native_btn.set_active(true);
+            }
+        });
+
+        let w = self.weak();
         self.fullscreen_btn.connect_toggled(move |b| {
             let Some(s) = EmbeddedSession::from_weak(&w) else { return };
             let Some(win) = s.page.root().and_downcast::<gtk::Window>() else { return };
             if b.is_active() {
                 win.fullscreen();
                 s.toolbar.set_reveal_top_bars(false);
+                s.banner.set_revealed(false);
             } else {
                 win.unfullscreen();
                 s.toolbar.set_reveal_top_bars(true);
             }
+            s.schedule_fit_check();
             s.picture.grab_focus();
         });
     }
@@ -1070,7 +1143,6 @@ impl EmbeddedSession {
         self.page.connect_shown(move |_| {
             let Some(s) = EmbeddedSession::from_weak(&w) else { return };
             s.visible.set(true);
-            s.with_native(|p| unsafe { cap_suppress_output(p, 0) });
             s.picture.grab_focus();
             s.update_frame(None);
             s.announce_clipboard();
@@ -1089,8 +1161,9 @@ impl EmbeddedSession {
             if s.fullscreen_btn.is_active() {
                 s.fullscreen_btn.set_active(false);
             }
-            // Save bandwidth while detached; the session keeps running.
-            s.with_native(|p| unsafe { cap_suppress_output(p, 1) });
+            // No Suppress Output PDU here: GNOME Remote Desktop stops its
+            // screen capture on it and takes seconds to restart. While
+            // detached we simply skip drawing (see Msg::Frame).
         });
     }
 

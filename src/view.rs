@@ -21,6 +21,8 @@ mod imp {
         /// Last drawn rectangle in widget coordinates: x, y, w, h.
         pub rect: Cell<(f64, f64, f64, f64)>,
         pub on_resize: RefCell<Option<Box<dyn Fn(i32, i32)>>>,
+        /// Show the remote desktop at its real size (inside a ScrolledWindow).
+        pub native: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -33,6 +35,18 @@ mod imp {
     impl ObjectImpl for RdpView {}
 
     impl WidgetImpl for RdpView {
+        fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            if self.native.get() {
+                if let Some(tex) = self.texture.borrow().as_ref() {
+                    let scale = self.obj().device_scale();
+                    let px = if orientation == gtk::Orientation::Horizontal { tex.width() } else { tex.height() };
+                    let size = (px as f64 / scale).ceil() as i32;
+                    return (size, size, -1, -1);
+                }
+            }
+            (0, 0, -1, -1)
+        }
+
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             self.parent_size_allocate(width, height, baseline);
             if let Some(cb) = self.on_resize.borrow().as_ref() {
@@ -50,10 +64,12 @@ mod imp {
             let scale = widget.device_scale();
             let (tw, th) = (tex.width() as f64 / scale, tex.height() as f64 / scale);
 
-            let one_to_one = (tw - ww).abs() <= 2.5 && (th - wh).abs() <= 2.5;
+            let one_to_one = self.native.get() || ((tw - ww).abs() <= 2.5 && (th - wh).abs() <= 2.5);
             let (x, y, w, h, filter) = if one_to_one {
-                // Top-left aligned, native size.
-                (0.0, 0.0, tw, th, gsk::ScalingFilter::Nearest)
+                // Native size: centered when smaller, top-left otherwise.
+                let x = if tw < ww { ((ww - tw) / 2.0).floor() } else { 0.0 };
+                let y = if th < wh { ((wh - th) / 2.0).floor() } else { 0.0 };
+                (x, y, tw, th, gsk::ScalingFilter::Nearest)
             } else {
                 let f = (ww / tw).min(wh / th);
                 let (dw, dh) = (tw * f, th * f);
@@ -122,8 +138,37 @@ impl RdpView {
     }
 
     pub fn set_texture(&self, tex: Option<gdk::Texture>) {
+        let size_changed = {
+            let old = self.imp().texture.borrow();
+            match (old.as_ref(), tex.as_ref()) {
+                (Some(a), Some(b)) => a.width() != b.width() || a.height() != b.height(),
+                (None, None) => false,
+                _ => true,
+            }
+        };
         *self.imp().texture.borrow_mut() = tex;
+        if size_changed && self.imp().native.get() {
+            self.queue_resize();
+        }
         self.queue_draw();
+    }
+
+    pub fn is_native(&self) -> bool {
+        self.imp().native.get()
+    }
+
+    pub fn set_native(&self, native: bool) {
+        self.imp().native.set(native);
+        self.queue_resize();
+        self.queue_draw();
+    }
+
+    /// Whether the remote frame matches the widget size (no scaling).
+    pub fn fits(&self) -> bool {
+        let Some(tex) = self.texture() else { return true };
+        let scale = self.device_scale();
+        let (tw, th) = (tex.width() as f64 / scale, tex.height() as f64 / scale);
+        (tw - self.width() as f64).abs() <= 3.0 && (th - self.height() as f64).abs() <= 3.0
     }
 
     pub fn connect_resized<F: Fn(i32, i32) + 'static>(&self, f: F) {
