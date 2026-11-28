@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-rdp">
+    <comment>Remote Desktop Connection file</comment>
+    <comment xml:lang="pt_BR">Arquivo de Conexão de Área de Trabalho Remota</comment>
+    <glob pattern="*.rdp"/>
+    <icon name="io.github.mateusseiboth.CapivaRDP"/>
+  </mime-type>
+</mime-info>

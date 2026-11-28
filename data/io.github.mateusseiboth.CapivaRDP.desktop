@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=CapivaRDP
+GenericName=Remote Desktop Client
+GenericName[pt_BR]=Cliente de Área de Trabalho Remota
+Comment=Connect to Windows and other RDP servers
+Comment[pt_BR]=Conecte-se a servidores Windows e outros servidores RDP
+Exec=capivardp %U
+Icon=io.github.mateusseiboth.CapivaRDP
+Terminal=false
+Categories=GTK;GNOME;Network;RemoteAccess;
+Keywords=rdp;remote;desktop;windows;terminal server;mstsc;área de trabalho remota;
+MimeType=application/x-rdp;
+StartupNotify=true
+StartupWMClass=io.github.mateusseiboth.CapivaRDP
+SingleMainWindow=true
+Actions=new-connection;
+
+[Desktop Action new-connection]
+Name=New Connection
+Name[pt_BR]=Nova conexão
+Exec=capivardp

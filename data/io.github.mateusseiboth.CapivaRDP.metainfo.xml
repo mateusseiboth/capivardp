@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.mateusseiboth.CapivaRDP</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>CapivaRDP</name>
+  <summary>Modern remote desktop client for GNOME</summary>
+  <summary xml:lang="pt_BR">Cliente moderno de área de trabalho remota para GNOME</summary>
+  <description>
+    <p xml:lang="pt_BR">CapivaRDP é um cliente RDP construído sobre o FreeRDP, com tudo o que você precisa:</p>
+    <p>CapivaRDP is an RDP client built on FreeRDP, with everything you need:</p>
+    <ul>
+      <li>H.264 (AVC444/AVC420) graphics with hardware decoding</li>
+      <li>Multiple monitors, dynamic resolution and HiDPI</li>
+      <li>Clipboard with files, drag and drop file transfer</li>
+      <li>Audio, microphone, webcam, printers, smartcards and USB</li>
+      <li>Shared folders, RD Gateway, RemoteApp and Wake-on-LAN</li>
+      <li>Passwords stored in the system keyring</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.mateusseiboth.CapivaRDP.desktop</launchable>
+  <developer id="io.github.mateusseiboth">
+    <name>Mateus Seiboth</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <categories>
+    <category>Network</category>
+    <category>RemoteAccess</category>
+  </categories>
+  <releases>
+    <release version="0.1.0" date="2026-11-27"/>
+  </releases>
+</component>

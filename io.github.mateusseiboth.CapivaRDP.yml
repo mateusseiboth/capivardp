@@ -1,0 +1,140 @@
+id: io.github.mateusseiboth.CapivaRDP
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: capivardp
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  # GTK UI is native Wayland; the X11 FreeRDP engine runs on XWayland.
+  - --socket=wayland
+  - --socket=x11
+  - --device=all            # GPU (VA-API), webcam, USB redirection
+  - --socket=pulseaudio     # audio + microphone
+  - --socket=pcsc           # smartcard redirection
+  - --socket=cups           # printer redirection
+  - --filesystem=home       # shared folders / file transfer
+  - --filesystem=/run/media
+  - --filesystem=/media
+  - --env=FREERDP_LOG_LEVEL=WARN
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  - name: openh264
+    buildsystem: meson
+    config-opts:
+      - -Dtests=disabled
+      - -Dbuildtype=release
+    sources:
+      - type: git
+        url: https://github.com/cisco/openh264.git
+        tag: v2.7.0
+
+  - name: pcsc-lite
+    buildsystem: meson
+    config-opts:
+      - -Dlibsystemd=false
+      - -Dlibudev=false
+      - -Dlibusb=false
+      - -Dpolkit=false
+      - -Dusb=false
+      - -Dserial=false
+      - -Dsystemdunit=user
+    cleanup:
+      - /bin
+      - /sbin
+      - /share/doc
+    sources:
+      - type: archive
+        url: https://pcsclite.apdu.fr/files/pcsc-lite-2.5.4.tar.xz
+        sha256: 23b1c644ab4f13269d3a9ff26734f473f622deff6ed60492171a9a25f603f078
+
+  - name: freerdp
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DBUILD_TESTING=OFF
+      - -DWITH_SAMPLE=OFF
+      - -DWITH_MANPAGES=OFF
+      - -DWITH_SERVER=OFF
+      - -DWITH_SHADOW=OFF
+      - -DWITH_PROXY=OFF
+      - -DWITH_PLATFORM_SERVER=OFF
+      # Clients: X11 (XWayland) and SDL3 (native Wayland)
+      - -DWITH_X11=ON
+      - -DWITH_WAYLAND=OFF
+      - -DWITH_CLIENT_SDL=ON
+      - -DWITH_CLIENT_SDL3=ON
+      - -DWITH_CLIENT_SDL2=OFF
+      - -DWITH_CLIENT_SDL_VERSIONED=OFF
+      - -DWITH_INSTALL_CLIENT_DESKTOP_FILES=OFF
+      # Codecs: H.264 via FFmpeg (VA-API hw decode) with OpenH264 fallback
+      - -DWITH_FFMPEG=ON
+      - -DWITH_VIDEO_FFMPEG=ON
+      - -DWITH_DSP_FFMPEG=ON
+      - -DWITH_FFMPEG_HWACCEL=ON
+      - -DWITH_SWSCALE=ON
+      - -DWITH_OPENH264=ON
+      - -DWITH_OPUS=ON
+      - -DWITH_SIMD=ON
+      # Devices
+      - -DWITH_PULSE=ON
+      - -DWITH_ALSA=OFF
+      - -DWITH_OSS=OFF
+      - -DWITH_CUPS=ON
+      - -DWITH_PCSC=ON
+      - -DWITH_FUSE=OFF
+      - -DCHANNEL_URBDRC=ON
+      - -DCHANNEL_URBDRC_CLIENT=ON
+      - -DCHANNEL_RDPECAM_CLIENT=ON
+      # Security
+      - -DWITH_KRB5=ON
+      - -DWITH_INTERNAL_RC4=ON
+      - -DWITH_INTERNAL_MD4=ON
+      - -DWITH_INTERNAL_MD5=ON
+      - -DWITH_AAD=OFF
+    cleanup:
+      - /bin/winpr-*
+    sources:
+      - type: archive
+        url: https://github.com/FreeRDP/FreeRDP/releases/download/3.33.1/freerdp-3.33.1.tar.gz
+        sha256: 4431bbf04d370545cfe2924b9d9f116b95c90c64ff156b2550bbaf82d34e7124
+
+  - name: capivardp
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/capivardp/cargo
+      # Local builds fetch crates directly. For Flathub, generate
+      # cargo-sources.json with flatpak-cargo-generator instead.
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release
+      - install -Dm755 target/release/capivardp /app/bin/capivardp
+      - install -Dm644 data/io.github.mateusseiboth.CapivaRDP.desktop -t /app/share/applications
+      - install -Dm644 data/io.github.mateusseiboth.CapivaRDP.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 data/io.github.mateusseiboth.CapivaRDP-rdp.xml /app/share/mime/packages/io.github.mateusseiboth.CapivaRDP.xml
+      - mkdir -p /app/share/icons
+      - cp -r data/icons/hicolor /app/share/icons/
+    sources:
+      - type: dir
+        path: .
+        skip:
+          - target
+          - .flatpak-builder
+          - build-dir
+          - repo
