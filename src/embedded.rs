@@ -20,6 +20,7 @@ use gtk::{gdk, gio, glib};
 use crate::model::Connection;
 use crate::rdp::{self, Credentials, Engine, ExitKind, Geometry};
 use crate::session::{Event, State};
+use crate::view::RdpView;
 
 // ----------------------------------------------------------------------
 // FFI
@@ -294,13 +295,15 @@ pub struct Inner {
     toolbar: adw::ToolbarView,
     title: adw::WindowTitle,
     overlay: gtk::Overlay,
-    picture: gtk::Picture,
+    picture: RdpView,
     status: gtk::Box,
     status_label: gtk::Label,
     fullscreen_btn: gtk::ToggleButton,
 
     texture: RefCell<Option<gdk::Texture>>,
     view_size: Cell<(i32, i32)>,
+    /// Last size/scale requested from the server (avoid no-op resizes).
+    last_layout: Cell<(u32, u32, u32)>,
     resize_source: RefCell<Option<glib::SourceId>>,
     pending_start: RefCell<Option<Credentials>>,
     pressed: RefCell<HashSet<u32>>,
@@ -363,18 +366,8 @@ impl EmbeddedSession {
         header.pack_end(&menu_btn);
         header.pack_end(&fullscreen_btn);
 
-        let picture = gtk::Picture::builder()
-            .can_shrink(true)
-            .content_fit(gtk::ContentFit::Contain)
-            .focusable(true)
-            .can_focus(true)
-            .hexpand(true)
-            .vexpand(true)
-            .build();
+        let picture = RdpView::new();
         picture.add_css_class("rdp-view");
-
-        // A DrawingArea underneath only to get resize notifications.
-        let probe = gtk::DrawingArea::builder().hexpand(true).vexpand(true).build();
 
         let spinner = adw::Spinner::builder().width_request(48).height_request(48).build();
         let status_label = gtk::Label::new(Some("Conectando…"));
@@ -389,8 +382,7 @@ impl EmbeddedSession {
         status.append(&status_label);
 
         let overlay = gtk::Overlay::new();
-        overlay.set_child(Some(&probe));
-        overlay.add_overlay(&picture);
+        overlay.set_child(Some(&picture));
         overlay.add_overlay(&status);
         overlay.add_css_class("rdp-surface");
 
@@ -424,6 +416,7 @@ impl EmbeddedSession {
             fullscreen_btn,
             texture: RefCell::new(None),
             view_size: Cell::new((0, 0)),
+            last_layout: Cell::new((0, 0, 0)),
             resize_source: RefCell::new(None),
             pending_start: RefCell::new(None),
             pressed: RefCell::new(HashSet::new()),
@@ -440,7 +433,7 @@ impl EmbeddedSession {
 
         this.setup_actions(&disconnect);
         this.setup_input();
-        this.setup_resize(&probe);
+        this.setup_resize();
         this.setup_page_signals();
         this.setup_clipboard();
         this
@@ -553,25 +546,23 @@ impl EmbeddedSession {
     }
 
     fn surface_scale(&self) -> f64 {
-        self.picture
-            .native()
-            .and_then(|n| n.surface())
-            .map(|s| s.scale())
-            .unwrap_or_else(|| self.picture.scale_factor() as f64)
-            .max(1.0)
+        self.picture.device_scale()
     }
 
     fn start_now(&self, creds: &Credentials) -> Result<(), String> {
         // Drop any previous native session (auth retry).
         self.native.borrow_mut().take();
 
+        let geometry = self.geometry();
+        let scale = if self.conn.scale_desktop >= 100 { self.conn.scale_desktop } else { geometry.scale };
+        self.last_layout.set((geometry.width.max(640) & !1, geometry.height.max(480), scale));
         let args = rdp::build_args(
             &self.conn,
             creds,
             Engine::Embedded,
             self.transfer_dir.as_deref(),
             crate::APP_ID,
-            Some(self.geometry()),
+            Some(geometry),
         );
         self.append_log(&format!("» libfreerdp {}", rdp::redact(&args)));
 
@@ -781,31 +772,21 @@ impl EmbeddedSession {
             }
         }
         let tex = builder.build();
-        self.picture.set_paintable(Some(&tex));
+        self.picture.set_texture(Some(tex.clone()));
         *self.texture.borrow_mut() = Some(tex);
     }
 
     /// Widget coordinates -> remote desktop coordinates.
     fn map_point(&self, x: f64, y: f64) -> (i32, i32) {
-        let Some(tex) = self.texture.borrow().clone() else { return (0, 0) };
-        let (tw, th) = (tex.width() as f64, tex.height() as f64);
-        let (pw, ph) = (self.picture.width() as f64, self.picture.height() as f64);
-        if pw <= 0.0 || ph <= 0.0 {
-            return (0, 0);
-        }
-        let scale = (pw / tw).min(ph / th);
-        let (ox, oy) = ((pw - tw * scale) / 2.0, (ph - th * scale) / 2.0);
-        let rx = ((x - ox) / scale).clamp(0.0, tw - 1.0);
-        let ry = ((y - oy) / scale).clamp(0.0, th - 1.0);
-        (rx as i32, ry as i32)
+        self.picture.map_point(x, y)
     }
 
     // ------------------------------------------------------------------
     // Resize
 
-    fn setup_resize(&self, probe: &gtk::DrawingArea) {
+    fn setup_resize(&self) {
         let w = self.weak();
-        probe.connect_resize(move |_, width, height| {
+        self.picture.connect_resized(move |width, height| {
             let Some(s) = EmbeddedSession::from_weak(&w) else { return };
             s.view_size.set((width, height));
             if let Some(c) = s.pending_start.borrow_mut().take() {
@@ -834,7 +815,16 @@ impl EmbeddedSession {
             s.resize_source.borrow_mut().take();
             let g = s.geometry();
             let scale = if s.conn.scale_desktop >= 100 { s.conn.scale_desktop } else { g.scale };
-            s.with_native(|p| unsafe { cap_request_resize(p, g.width, g.height, scale) });
+            let layout = (g.width & !1, g.height, scale);
+            if s.last_layout.get() == layout {
+                return;
+            }
+            // Not visible (detached): keep the remote size as it is.
+            if !s.visible.get() {
+                return;
+            }
+            s.last_layout.set(layout);
+            s.with_native(|p| unsafe { cap_request_resize(p, layout.0, layout.1, layout.2) });
         });
         *self.resize_source.borrow_mut() = Some(id);
     }
@@ -1084,6 +1074,8 @@ impl EmbeddedSession {
             s.picture.grab_focus();
             s.update_frame(None);
             s.announce_clipboard();
+            // Only sends a layout if the size really changed while detached.
+            s.schedule_resize(300);
             if s.conn.display_mode == "fullscreen" && !s.connected_once.get() {
                 s.fullscreen_btn.set_active(true);
             }

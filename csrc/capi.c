@@ -181,8 +181,15 @@ static void drain_queue(CapSession* s)
 				send_layout(s, ev.a, ev.b, ev.c);
 				break;
 			case EV_SUPPRESS:
-				if (s->context->gdi)
-					(void)gdi_send_suppress_output(s->context->gdi, ev.a != 0);
+				if (s->context->gdi) {
+					rdpGdi* gdi = s->context->gdi;
+					(void)gdi_send_suppress_output(gdi, ev.a != 0);
+					if (ev.a == 0 && s->context->update && s->context->update->RefreshRect) {
+						/* Ask for a full repaint so the view is current right away. */
+						const RECTANGLE_16 r = { 0, 0, (UINT16)gdi->width, (UINT16)gdi->height };
+						(void)s->context->update->RefreshRect(s->context, 1, &r);
+					}
+				}
 				break;
 			default:
 				break;

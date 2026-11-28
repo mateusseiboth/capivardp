@@ -12,6 +12,7 @@ mod secrets;
 mod session;
 mod transfer;
 mod ui;
+mod view;
 mod window;
 
 use std::cell::RefCell;
