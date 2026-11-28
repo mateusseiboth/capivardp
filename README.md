@@ -18,7 +18,8 @@
 | **Rede** | RD Gateway, RemoteApp, Wake-on-LAN, reconexão automática, perfis de rede |
 | **Segurança** | Senhas no chaveiro do sistema (portal Secret), diálogo de confiança de certificado, senha passada ao FreeRDP por *file descriptor* (nunca na linha de comando) |
 | **Integração** | Importa/exporta `.rdp`, abre `.rdp` pelo gerenciador de arquivos, conexão rápida `usuário@host:porta`, `capivardp --connect NOME` |
-| **Motores** | X11 (XWayland, mais completo) ou SDL3 (Wayland nativo), por conexão |
+| **Sessão na janela** | A área de trabalho remota aparece dentro do app. **Voltar** (canto superior esquerdo) retorna à lista sem desconectar; clique na sessão ativa para voltar a ela. Tela cheia com F11. |
+| **Motores** | Embutido (padrão), ou janela separada X11/SDL3 — multimonitor e RemoteApp sempre usam janela separada |
 
 A cor de destaque segue a do sistema (portal XDG `accent-color`, via libadwaita).
 
@@ -33,10 +34,11 @@ flatpak run io.github.mateusseiboth.CapivaRDP
 ```
 
 O primeiro build compila OpenH264, pcsc-lite e FreeRDP 3.33 (alguns minutos); os seguintes reaproveitam o cache.
+O build do app é offline: as crates vêm de `cargo-sources.json`. Depois de mudar dependências, rode `./gen-cargo-sources.sh`.
 
 ## Desenvolvimento
 
-`./dev-cargo.sh` roda o `cargo` dentro do SDK do GNOME, sem instalar Rust ou `-devel` no sistema:
+`./dev-cargo.sh` roda o `cargo` dentro do ambiente de build do Flatpak (SDK do GNOME + FreeRDP do manifesto), sem instalar Rust ou `-devel` no sistema. Na primeira vez ele prepara `build-deps/`:
 
 ```sh
 ./dev-cargo.sh check
@@ -47,11 +49,13 @@ O primeiro build compila OpenH264, pcsc-lite e FreeRDP 3.33 (alguns minutos); os
 ### Estrutura
 
 ```
+csrc/capi.c     ponte C sobre a libfreerdp (desenho GDI/H.264, entrada, clipboard, resolução dinâmica)
 src/
   main.rs       aplicação, linha de comando
   window.rs     janela principal, sessões, arrastar e soltar
   editor.rs     editor de conexão
-  session.rs    processo do FreeRDP, prompts de certificado, Wake-on-LAN
+  embedded.rs   sessão dentro da janela: widget, teclado/mouse, cursor, clipboard
+  session.rs    sessão em janela externa (processo do FreeRDP), Wake-on-LAN
   rdp.rs        Connection → argumentos do FreeRDP, códigos de saída
   rdpfile.rs    importação/exportação .rdp (UTF-8/UTF-16)
   model.rs      modelo e persistência (JSON em ~/.var/app/…/config)
@@ -63,7 +67,7 @@ src/
 
 - Copiar arquivos **da máquina remota para cá** pela área de transferência precisa de FUSE, indisponível no sandbox. Use a pasta `\\tsclient\CapivaRDP` nesse sentido.
 - Login Azure AD (AAD) ainda não está habilitado.
-- A sessão abre numa janela própria do FreeRDP (não embutida na janela do app).
+- No modo embutido, o cursor remoto aparece em tamanho físico em telas HiDPI.
 
 ## Licença
 

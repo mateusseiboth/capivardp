@@ -3,6 +3,7 @@
 
 mod dialogs;
 mod editor;
+mod embedded;
 mod model;
 mod prefs;
 mod rdp;

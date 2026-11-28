@@ -473,8 +473,9 @@ pub fn open<F: Fn(Connection) + 'static>(
         "",
         &[
             ("default", "Padrão (das preferências)"),
-            ("x11", "X11 — mais completo, via XWayland"),
-            ("sdl", "SDL3 — Wayland nativo, HiDPI"),
+            ("embedded", "Na janela do CapivaRDP"),
+            ("x11", "Janela X11 separada (XWayland)"),
+            ("sdl", "Janela SDL3 separada (Wayland nativo)"),
         ],
         &c.engine,
     );

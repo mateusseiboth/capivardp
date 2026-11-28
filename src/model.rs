@@ -239,7 +239,7 @@ impl Connection {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
-    /// x11 | sdl
+    /// embedded | x11 | sdl
     pub engine: String,
     pub transfer_dir: String,
     pub hide_on_connect: bool,
@@ -249,7 +249,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            engine: "x11".into(),
+            engine: "embedded".into(),
             transfer_dir: default_transfer_dir().to_string_lossy().into_owned(),
             hide_on_connect: false,
             copy_to_clipboard_on_drop: true,

@@ -3,3 +3,4 @@
 /.flatpak-builder
 /repo
 *.flatpak
+build-deps/

@@ -11,6 +11,7 @@ use gtk::{gdk, gio, glib};
 
 use crate::dialogs;
 use crate::editor;
+use crate::embedded::EmbeddedSession;
 use crate::model::{Connection, Store};
 use crate::prefs;
 use crate::rdp::{self, Credentials, Engine, ExitKind};
@@ -21,8 +22,70 @@ use crate::transfer;
 use crate::ui;
 use crate::APP_ID;
 
+/// A session running in its own FreeRDP window, or embedded in ours.
+#[derive(Clone, PartialEq)]
+enum AnySession {
+    Ext(Session),
+    Emb(EmbeddedSession),
+}
+
+impl AnySession {
+    fn conn(&self) -> &Connection {
+        match self {
+            AnySession::Ext(s) => &s.conn,
+            AnySession::Emb(s) => &s.conn,
+        }
+    }
+    fn state(&self) -> State {
+        match self {
+            AnySession::Ext(s) => s.state(),
+            AnySession::Emb(s) => s.state(),
+        }
+    }
+    fn stop(&self) {
+        match self {
+            AnySession::Ext(s) => s.stop(),
+            AnySession::Emb(s) => s.stop(),
+        }
+    }
+    fn answer(&self, reply: &str) {
+        match self {
+            AnySession::Ext(s) => s.answer(reply),
+            AnySession::Emb(s) => s.answer(reply),
+        }
+    }
+    fn log(&self) -> String {
+        match self {
+            AnySession::Ext(s) => s.log(),
+            AnySession::Emb(s) => s.log(),
+        }
+    }
+    fn transfer_dir(&self) -> Option<&PathBuf> {
+        match self {
+            AnySession::Ext(s) => s.transfer_dir.as_ref(),
+            AnySession::Emb(s) => s.transfer_dir.as_ref(),
+        }
+    }
+    fn start(&self, creds: &Credentials) -> Result<(), String> {
+        match self {
+            AnySession::Ext(s) => s.start(creds),
+            AnySession::Emb(s) => s.start(creds),
+        }
+    }
+    fn is_embedded(&self) -> bool {
+        matches!(self, AnySession::Emb(_))
+    }
+    fn engine_label(&self) -> &'static str {
+        match self {
+            AnySession::Emb(_) => " · na janela",
+            AnySession::Ext(s) if s.engine == Engine::Sdl => " · janela SDL",
+            AnySession::Ext(_) => " · janela X11",
+        }
+    }
+}
+
 struct SessionEntry {
-    session: Session,
+    session: AnySession,
     row: adw::ActionRow,
     status: gtk::Stack,
     _hold: gio::ApplicationHoldGuard,
@@ -31,6 +94,7 @@ struct SessionEntry {
 pub struct Window {
     pub win: adw::ApplicationWindow,
     app: adw::Application,
+    nav: adw::NavigationView,
     store: Store,
     toasts: adw::ToastOverlay,
     stack: gtk::Stack,
@@ -51,8 +115,8 @@ impl Window {
             .application(app)
             .title("CapivaRDP")
             .icon_name(APP_ID)
-            .default_width(820)
-            .default_height(680)
+            .default_width(1100)
+            .default_height(760)
             .width_request(360)
             .height_request(400)
             .build();
@@ -175,11 +239,19 @@ impl Window {
         toolbar.add_top_bar(&header);
         toolbar.add_top_bar(&search_bar);
         toolbar.set_content(Some(&toasts));
-        win.set_content(Some(&toolbar));
+        let root = adw::NavigationPage::builder()
+            .title("CapivaRDP")
+            .tag("main")
+            .child(&toolbar)
+            .build();
+        let nav = adw::NavigationView::new();
+        nav.add(&root);
+        win.set_content(Some(&nav));
 
         let this = Rc::new(Window {
             win,
             app: app.clone(),
+            nav: nav.clone(),
             store,
             toasts,
             stack,
@@ -230,7 +302,8 @@ impl Window {
         }
 
         this.setup_actions();
-        this.setup_drop(&toolbar);
+        this.setup_drop(&nav);
+        this.setup_nav();
         this.setup_close();
         this.rebuild();
         this
@@ -275,11 +348,32 @@ impl Window {
         add_id("export", Box::new(|w, c| w.export_rdp(c)));
         add_id("delete", Box::new(|w, c| w.delete(c)));
 
-        self.app.set_accels_for_action("win.new", &["<Control>n"]);
-        self.app.set_accels_for_action("win.import", &["<Control>o"]);
-        self.app.set_accels_for_action("win.find", &["<Control>f"]);
-        self.app.set_accels_for_action("win.prefs", &["<Control>comma"]);
-        self.app.set_accels_for_action("window.close", &["<Control>w"]);
+        self.set_accels(true);
+    }
+
+    /// While a session view is on screen, app shortcuts (Ctrl+N, Ctrl+W…)
+    /// must reach the remote desktop instead.
+    fn setup_nav(self: &Rc<Self>) {
+        let w = Rc::downgrade(self);
+        self.nav.connect_visible_page_notify(move |nav| {
+            let Some(w) = w.upgrade() else { return };
+            let on_main = nav.visible_page().and_then(|p| p.tag()).as_deref() == Some("main");
+            w.set_accels(on_main);
+        });
+    }
+
+    fn set_accels(&self, enabled: bool) {
+        let accels: &[(&str, &[&str])] = &[
+            ("win.new", &["<Control>n"]),
+            ("win.import", &["<Control>o"]),
+            ("win.find", &["<Control>f"]),
+            ("win.prefs", &["<Control>comma"]),
+            ("window.close", &["<Control>w"]),
+            ("app.quit", &["<Control>q"]),
+        ];
+        for (action, keys) in accels {
+            self.app.set_accels_for_action(action, if enabled { keys } else { &[] });
+        }
     }
 
     fn setup_close(self: &Rc<Self>) {
@@ -591,8 +685,8 @@ impl Window {
     // ------------------------------------------------------------------
     // Sessions
 
-    fn session_for(&self, id: &str) -> Option<Session> {
-        self.sessions.borrow().iter().find(|e| e.session.conn.id == id).map(|e| e.session.clone())
+    fn session_for(&self, id: &str) -> Option<AnySession> {
+        self.sessions.borrow().iter().find(|e| e.session.conn().id == id).map(|e| e.session.clone())
     }
 
     pub fn connect_by_name(self: &Rc<Self>, key: &str) {
@@ -606,8 +700,10 @@ impl Window {
     }
 
     pub fn connect(self: &Rc<Self>, conn: Connection) {
-        if self.session_for(&conn.id).is_some() {
-            self.toast(&format!("“{}” já está conectada", conn.display_name()));
+        if let Some(s) = self.session_for(&conn.id) {
+            if !self.show_session(&s) {
+                self.toast(&format!("“{}” já está conectada", conn.display_name()));
+            }
             return;
         }
         let w = self.clone();
@@ -617,7 +713,7 @@ impl Window {
     async fn connect_async(self: Rc<Self>, conn: Connection) {
         let prefs = self.store.prefs();
         let engine = Engine::resolve(&conn, &prefs);
-        if engine.binary().is_none() && Engine::X11.binary().is_none() {
+        if engine != Engine::Embedded && engine.binary().is_none() && Engine::X11.binary().is_none() {
             dialogs::error(&self.win, "FreeRDP não encontrado", "O cliente FreeRDP não está instalado neste ambiente.");
             return;
         }
@@ -670,22 +766,41 @@ impl Window {
         }
 
         let transfer = conn.transfer_folder.then(|| PathBuf::from(&prefs.transfer_dir));
-        let session = Session::new(conn.clone(), engine, transfer);
+        let session = match engine {
+            Engine::Embedded => AnySession::Emb(EmbeddedSession::new(conn.clone(), transfer)),
+            _ => AnySession::Ext(Session::new(conn.clone(), engine, transfer)),
+        };
         self.store.touch(&conn.id);
         self.attach_session(&session);
+        // Keep credentials around for auth retries with the same session.
+        let creds_rc = Rc::new(RefCell::new(creds.clone()));
+        self.wire_session(&session, creds_rc);
+        self.show_session(&session);
 
         if let Err(e) = session.start(&creds) {
             self.detach_session(&session);
             dialogs::error(&self.win, "Não foi possível iniciar a sessão", &e);
             return;
         }
-        // Keep credentials around for auto-retry with the same session.
-        let creds = Rc::new(RefCell::new(creds));
-        self.wire_session(&session, creds);
 
-        if prefs.hide_on_connect {
+        if prefs.hide_on_connect && !session.is_embedded() {
             self.win.minimize();
         }
+    }
+
+    /// Bring an embedded session to front. Returns false for external ones.
+    fn show_session(&self, session: &AnySession) -> bool {
+        let AnySession::Emb(e) = session else { return false };
+        self.present();
+        let visible = self.nav.visible_page();
+        if visible.as_ref() == Some(&e.page) {
+            return true;
+        }
+        if visible.and_then(|p| p.tag()).as_deref() != Some("main") {
+            self.nav.pop_to_tag("main");
+        }
+        self.nav.push(&e.page);
+        true
     }
 
     async fn apply_auth(&self, conn: &Connection, creds: &mut Credentials, r: dialogs::AuthResult) {
@@ -707,8 +822,8 @@ impl Window {
         }
     }
 
-    fn attach_session(self: &Rc<Self>, session: &Session) {
-        let conn = &session.conn;
+    fn attach_session(self: &Rc<Self>, session: &AnySession) {
+        let conn = session.conn();
         let row = adw::ActionRow::builder()
             .title(conn.display_name())
             .subtitle("Conectando…")
@@ -727,7 +842,7 @@ impl Window {
         status.set_visible_child_name("busy");
         row.add_prefix(&status);
 
-        if session.transfer_dir.is_some() {
+        if session.transfer_dir().is_some() {
             let folder = ui::icon_button("folder-open-symbolic", "Abrir pasta de transferência");
             let w = Rc::downgrade(self);
             folder.connect_clicked(move |_| {
@@ -753,7 +868,7 @@ impl Window {
             let s = session.clone();
             log.connect_clicked(move |_| {
                 if let Some(w) = w.upgrade() {
-                    dialogs::show_log(&w.win, &s);
+                    dialogs::show_log(&w.win, &s.conn().display_name(), &s.log());
                 }
             });
         }
@@ -764,6 +879,21 @@ impl Window {
             stop.connect_clicked(move |_| s.stop());
         }
         row.add_suffix(&stop);
+
+        if session.is_embedded() {
+            // Click to re-attach the session view.
+            let open = gtk::Image::from_icon_name("go-next-symbolic");
+            row.add_suffix(&open);
+            row.set_activatable(true);
+            row.set_tooltip_text(Some("Voltar para a sessão"));
+            let w = Rc::downgrade(self);
+            let s = session.clone();
+            row.connect_activated(move |_| {
+                if let Some(w) = w.upgrade() {
+                    w.show_session(&s);
+                }
+            });
+        }
 
         self.sessions_group.add(&row);
         self.sessions_group.set_visible(true);
@@ -776,7 +906,7 @@ impl Window {
         self.rebuild();
     }
 
-    fn detach_session(self: &Rc<Self>, session: &Session) {
+    fn detach_session(self: &Rc<Self>, session: &AnySession) {
         let entry = {
             let mut list = self.sessions.borrow_mut();
             let idx = list.iter().position(|e| &e.session == session);
@@ -784,6 +914,11 @@ impl Window {
         };
         if let Some(e) = entry {
             self.sessions_group.remove(&e.row);
+        }
+        if let AnySession::Emb(e) = session {
+            if self.nav.visible_page().as_ref() == Some(&e.page) {
+                self.nav.pop_to_tag("main");
+            }
         }
         let empty = self.sessions.borrow().is_empty();
         self.sessions_group.set_visible(!empty);
@@ -793,104 +928,131 @@ impl Window {
         }
     }
 
-    fn update_session_row(&self, session: &Session) {
+    fn update_session_row(&self, session: &AnySession) {
         let list = self.sessions.borrow();
         let Some(e) = list.iter().find(|e| &e.session == session) else { return };
-        let codec = match session.conn.codec.as_str() {
+        let conn = session.conn();
+        let codec = match conn.codec.as_str() {
             "avc444" => " · H.264 AVC444",
             "avc420" => " · H.264 AVC420",
             "rfx" => " · RemoteFX",
             "progressive" => " · Progressive",
             _ => "",
         };
-        let engine = if session.engine == Engine::Sdl { " · SDL" } else { "" };
+        let engine = session.engine_label();
         let (sub, icon) = match session.state() {
             State::Connecting => ("Conectando…".to_string(), "busy"),
             State::WaitingUser => ("Aguardando sua confirmação…".to_string(), "wait"),
-            State::Connected => (format!("Conectado a {}{codec}{engine}", session.conn.address()), "ok"),
+            State::Connected => (format!("Conectado a {}{codec}{engine}", conn.address()), "ok"),
             State::Ended => ("Encerrada".to_string(), "wait"),
         };
         e.row.set_subtitle(&sub);
         e.status.set_visible_child_name(icon);
     }
 
-    fn wire_session(self: &Rc<Self>, session: &Session, creds: Rc<RefCell<Credentials>>) {
-        let weak: Weak<Self> = Rc::downgrade(self);
-        session.connect_event(move |s, ev| {
-            let Some(w) = weak.upgrade() else { return };
-            match ev {
-                Event::StateChanged => w.update_session_row(s),
-                Event::Certificate { details, changed } => {
-                    let s = s.clone();
-                    let w2 = w.clone();
-                    w.present();
+    fn handle_event(self: &Rc<Self>, s: AnySession, ev: Event, creds: Rc<RefCell<Credentials>>) {
+        match ev {
+            Event::StateChanged => self.update_session_row(&s),
+            Event::Certificate { details, changed } => {
+                let w = self.clone();
+                self.present();
+                glib::spawn_future_local(async move {
+                    let reply = dialogs::certificate(&w.win, &s.conn().address(), &details, changed).await;
+                    s.answer(reply);
+                });
+            }
+            Event::Consent { text } => {
+                let w = self.clone();
+                self.present();
+                glib::spawn_future_local(async move {
+                    let reply = dialogs::consent(&w.win, &text).await;
+                    s.answer(reply);
+                });
+            }
+            Event::Authenticate { gateway } => {
+                let w = self.clone();
+                self.present();
+                glib::spawn_future_local(async move {
+                    let conn = s.conn().clone();
+                    let (heading, user, domain) = if gateway {
+                        (format!("Gateway {}", conn.gateway_host), conn.gateway_username.clone(), conn.gateway_domain.clone())
+                    } else {
+                        (format!("Entrar em {}", conn.display_name()), creds.borrow().username.clone(), creds.borrow().domain.clone())
+                    };
+                    let r = dialogs::credentials(&w.win, &heading, "", &user, &domain, false).await;
+                    if let AnySession::Emb(e) = &s {
+                        e.answer_auth(r.map(|r| (r.username, r.domain, r.password)));
+                    }
+                });
+            }
+            Event::RequestSendFiles => self.pick_files_to_send(),
+            Event::RequestLog => dialogs::show_log(&self.win, &s.conn().display_name(), &s.log()),
+            Event::Exited { code, kind, message } => match kind {
+                ExitKind::Auth => {
+                    let w = self.clone();
+                    self.present();
                     glib::spawn_future_local(async move {
-                        let reply = dialogs::certificate(&w2.win, &s.conn.address(), &details, changed).await;
-                        s.answer(reply);
+                        w.retry_auth(&s, creds, &message).await;
                     });
                 }
-                Event::Consent { text } => {
-                    let s = s.clone();
-                    let w2 = w.clone();
-                    w.present();
-                    glib::spawn_future_local(async move {
-                        let reply = dialogs::consent(&w2.win, &text).await;
-                        s.answer(reply);
-                    });
-                }
-                Event::Exited { code, kind, message } => {
-                    let s = s.clone();
-                    let w2 = w.clone();
-                    let creds = creds.clone();
-                    match kind {
-                        ExitKind::Auth => {
-                            w.present();
-                            glib::spawn_future_local(async move {
-                                w2.retry_auth(&s, creds, &message).await;
-                            });
-                        }
-                        ExitKind::Normal => {
-                            w.detach_session(&s);
-                            if code != 0 && code != 11 && code != 12 {
-                                w.toast(&format!("{}: {}", s.conn.display_name(), message));
-                            }
-                        }
-                        ExitKind::Error => {
-                            w.detach_session(&s);
-                            let toast = adw::Toast::builder()
-                                .title(format!("{}: {}", s.conn.display_name(), message))
-                                .button_label("Ver log")
-                                .timeout(10)
-                                .build();
-                            toast.set_use_markup(false);
-                            let wk = Rc::downgrade(&w);
-                            toast.connect_button_clicked(move |_| {
-                                if let Some(w) = wk.upgrade() {
-                                    dialogs::show_log(&w.win, &s);
-                                }
-                            });
-                            w.toasts.add_toast(toast);
-                        }
+                ExitKind::Normal => {
+                    self.detach_session(&s);
+                    if code != 0 && code != 11 && code != 12 && !message.is_empty() && message != "Desconectado" {
+                        self.toast(&format!("{}: {}", s.conn().display_name(), message));
                     }
                 }
-            }
-        });
+                ExitKind::Error => {
+                    self.detach_session(&s);
+                    let toast = adw::Toast::builder()
+                        .title(format!("{}: {}", s.conn().display_name(), message))
+                        .button_label("Ver log")
+                        .timeout(10)
+                        .build();
+                    toast.set_use_markup(false);
+                    let wk = Rc::downgrade(self);
+                    toast.connect_button_clicked(move |_| {
+                        if let Some(w) = wk.upgrade() {
+                            dialogs::show_log(&w.win, &s.conn().display_name(), &s.log());
+                        }
+                    });
+                    self.toasts.add_toast(toast);
+                }
+            },
+        }
     }
 
-    async fn retry_auth(self: Rc<Self>, session: &Session, creds: Rc<RefCell<Credentials>>, message: &str) {
+    fn wire_session(self: &Rc<Self>, session: &AnySession, creds: Rc<RefCell<Credentials>>) {
+        let weak: Weak<Self> = Rc::downgrade(self);
+        match session {
+            AnySession::Ext(ext) => ext.connect_event(move |s, ev| {
+                if let Some(w) = weak.upgrade() {
+                    w.handle_event(AnySession::Ext(s.clone()), ev, creds.clone());
+                }
+            }),
+            AnySession::Emb(emb) => emb.connect_event(move |s, ev| {
+                if let Some(w) = weak.upgrade() {
+                    w.handle_event(AnySession::Emb(s.clone()), ev, creds.clone());
+                }
+            }),
+        }
+    }
+
+    async fn retry_auth(self: Rc<Self>, session: &AnySession, creds: Rc<RefCell<Credentials>>, message: &str) {
         let (user, domain) = {
             let c = creds.borrow();
             (c.username.clone(), c.domain.clone())
         };
-        let heading = format!("Entrar em {}", session.conn.display_name());
-        let result = dialogs::credentials(&self.win, &heading, message, &user, &domain, session.conn.save_password).await;
+        let conn = session.conn().clone();
+        let heading = format!("Entrar em {}", conn.display_name());
+        let result = dialogs::credentials(&self.win, &heading, message, &user, &domain, conn.save_password).await;
         let Some(r) = result else {
             self.detach_session(session);
             return;
         };
         let mut c = creds.borrow().clone();
-        self.apply_auth(&session.conn, &mut c, r).await;
+        self.apply_auth(&conn, &mut c, r).await;
         *creds.borrow_mut() = c.clone();
+        self.show_session(session);
         if let Err(e) = session.start(&c) {
             self.detach_session(session);
             dialogs::error(&self.win, "Não foi possível iniciar a sessão", &e);

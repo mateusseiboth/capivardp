@@ -10,6 +10,8 @@ pub const TRANSFER_DRIVE_NAME: &str = "CapivaRDP";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
+    /// Rendered inside the CapivaRDP window (libfreerdp, see `embedded.rs`).
+    Embedded,
     X11,
     Sdl,
 }
@@ -17,14 +19,19 @@ pub enum Engine {
 impl Engine {
     pub fn resolve(conn: &Connection, prefs: &Preferences) -> Engine {
         let key = if conn.engine == "default" { prefs.engine.as_str() } else { conn.engine.as_str() };
+        // Multi-monitor and RemoteApp need real top-level windows.
+        let can_embed = matches!(conn.display_mode.as_str(), "window" | "fullscreen") && conn.remote_app.trim().is_empty();
         match key {
             "sdl" if Self::Sdl.binary().is_some() => Engine::Sdl,
+            "x11" => Engine::X11,
+            _ if can_embed => Engine::Embedded,
             _ => Engine::X11,
         }
     }
 
     fn candidates(self) -> &'static [&'static str] {
         match self {
+            Engine::Embedded => &[],
             Engine::X11 => &["xfreerdp", "xfreerdp3"],
             Engine::Sdl => &["sdl-freerdp", "sdl3-freerdp", "sdl-freerdp3"],
         }
@@ -90,6 +97,35 @@ pub fn validate(conn: &Connection, creds: &Credentials) -> Result<(), String> {
     }
 }
 
+/// Size of the embedded view, in device pixels, and its scale (percent).
+#[derive(Clone, Copy, Debug)]
+pub struct Geometry {
+    pub width: u32,
+    pub height: u32,
+    pub scale: u32,
+}
+
+/// Windows keyboard layout id guessed from the locale, used when the
+/// connection does not set one (the embedded view sends physical scancodes).
+pub fn layout_from_locale() -> Option<&'static str> {
+    let lang = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))?;
+    let l = lang.split('.').next().unwrap_or("");
+    Some(match l {
+        "pt_BR" => "0x416",
+        "pt_PT" => "0x816",
+        "en_US" => "0x409",
+        "en_GB" => "0x809",
+        "es_ES" => "0x40A",
+        "es_MX" | "es_AR" | "es_CL" | "es_CO" => "0x80A",
+        "fr_FR" => "0x40C",
+        "de_DE" => "0x407",
+        "it_IT" => "0x410",
+        _ => return None,
+    })
+}
+
 /// Build the argument list (one argument per entry, without the binary).
 /// Passed to FreeRDP through `/args-from:fd:N`, so secrets never show up in
 /// `/proc/<pid>/cmdline`.
@@ -99,6 +135,7 @@ pub fn build_args(
     engine: Engine,
     transfer_dir: Option<&Path>,
     wm_class: &str,
+    geometry: Option<Geometry>,
 ) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let mut push = |s: String| a.push(s);
@@ -114,7 +151,9 @@ pub fn build_args(
     if !creds.password.is_empty() {
         push(format!("/p:{}", creds.password));
     }
-    push(format!("/t:{} — CapivaRDP", conn.display_name()));
+    if engine != Engine::Embedded {
+        push(format!("/t:{} — CapivaRDP", conn.display_name()));
+    }
     if engine == Engine::X11 {
         push(format!("/wm-class:{wm_class}"));
     }
@@ -151,6 +190,31 @@ pub fn build_args(
     }
 
     // --- Display ---------------------------------------------------------
+    if engine == Engine::Embedded {
+        let g = geometry.unwrap_or(Geometry { width: 1280, height: 800, scale: 100 });
+        let fixed = !conn.dynamic_resolution && conn.display_mode == "window";
+        let (w, h) = match conn.resolution.as_str() {
+            "custom" if fixed => (conn.width.max(640), conn.height.max(480)),
+            res if fixed && res.contains('x') => {
+                let (w, h) = res.split_once('x').unwrap_or(("1920", "1080"));
+                (w.parse().unwrap_or(1920), h.parse().unwrap_or(1080))
+            }
+            _ => (g.width.max(640) & !1, g.height.max(480)),
+        };
+        push(format!("/size:{w}x{h}"));
+        if conn.dynamic_resolution {
+            push("/dynamic-resolution".into());
+        }
+        let scale = if conn.scale_desktop >= 100 { conn.scale_desktop } else { g.scale };
+        if scale > 100 {
+            push(format!("/scale-desktop:{scale}"));
+        }
+        if conn.keyboard_layout.trim().is_empty() {
+            if let Some(l) = layout_from_locale() {
+                push(format!("/kbd:layout:{l}"));
+            }
+        }
+    } else {
     match conn.display_mode.as_str() {
         "fullscreen" => push("/f".into()),
         "multimon" => {
@@ -187,6 +251,7 @@ pub fn build_args(
     push(format!("/bpp:{}", if conn.bpp == 0 { 32 } else { conn.bpp }));
     if engine == Engine::X11 && conn.display_mode != "window" {
         push("/floatbar:sticky:off,default:visible,show:fullscreen".into());
+    }
     }
 
     // --- Performance -----------------------------------------------------
@@ -270,7 +335,9 @@ pub fn build_args(
     }
 
     // --- Input -----------------------------------------------------------
-    push(flag(conn.grab_keyboard, "grab-keyboard"));
+    if engine != Engine::Embedded {
+        push(flag(conn.grab_keyboard, "grab-keyboard"));
+    }
     if !conn.keyboard_layout.trim().is_empty() {
         push(format!("/kbd:layout:{}", conn.keyboard_layout.trim()));
     }
@@ -479,7 +546,7 @@ mod dump {
     #[test]
     #[ignore]
     fn dump_args() {
-        for (engine, mode) in [(Engine::X11, "monitors"), (Engine::Sdl, "window"), (Engine::X11, "fullscreen")] {
+        for (engine, mode) in [(Engine::X11, "monitors"), (Engine::Sdl, "window"), (Engine::X11, "fullscreen"), (Engine::Embedded, "window")] {
             let mut c = Connection::default();
             c.host = "127.0.0.1".into();
             c.port = 1;
@@ -513,7 +580,7 @@ mod dump {
                 gateway_domain: "gd".into(),
                 gateway_password: "g p".into(),
             };
-            let args = build_args(&c, &creds, engine, Some(Path::new("/tmp")), "x.y.Z");
+            let args = build_args(&c, &creds, engine, Some(Path::new("/tmp")), "x.y.Z", Some(Geometry { width: 1600, height: 900, scale: 150 }));
             println!("=== {:?}", engine);
             for a in args {
                 println!("{a}");

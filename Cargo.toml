@@ -6,13 +6,18 @@ license = "GPL-3.0-or-later"
 description = "Cliente RDP moderno para GNOME, baseado em FreeRDP"
 
 [dependencies]
-gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_16"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
 oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 shell-words = "1"
+async-channel = "2"
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"
 
 [profile.release]
 lto = "thin"

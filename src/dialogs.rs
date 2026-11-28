@@ -3,8 +3,6 @@
 
 use adw::prelude::*;
 
-use crate::session::Session;
-
 /// Ask whether to trust a server certificate. Returns "Y" (always),
 /// "T" (this session only) or "N".
 pub async fn certificate(parent: &impl IsA<gtk::Widget>, host: &str, details: &str, changed: bool) -> &'static str {
@@ -134,9 +132,9 @@ pub async fn credentials(
     })
 }
 
-pub fn show_log(parent: &impl IsA<gtk::Widget>, session: &Session) {
+pub fn show_log(parent: &impl IsA<gtk::Widget>, title: &str, log: &str) {
     let buffer = gtk::TextBuffer::new(None);
-    buffer.set_text(&session.log());
+    buffer.set_text(log);
     let view = gtk::TextView::builder()
         .buffer(&buffer)
         .editable(false)
@@ -166,7 +164,7 @@ pub fn show_log(parent: &impl IsA<gtk::Widget>, session: &Session) {
     toolbar.set_content(Some(&scroller));
 
     let dialog = adw::Dialog::builder()
-        .title(format!("Log — {}", session.conn.display_name()))
+        .title(format!("Log — {title}"))
         .content_width(760)
         .content_height(520)
         .child(&toolbar)

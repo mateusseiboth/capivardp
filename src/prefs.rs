@@ -18,14 +18,18 @@ pub fn open(parent: &impl IsA<gtk::Widget>, store: &Store) {
 
     let page = ui::page("Geral", "preferences-system-symbolic");
 
-    let eg = ui::group("Motor de exibição", "Pode ser trocado por conexão em Avançado");
+    let eg = ui::group(
+        "Motor de exibição",
+        "Pode ser trocado por conexão em Avançado. Multimonitor e RemoteApp sempre abrem em janela separada.",
+    );
     let sdl_ok = Engine::Sdl.binary().is_some();
     let engine = Combo::new(
         "Motor padrão",
         if sdl_ok { "" } else { "Cliente SDL não encontrado" },
         &[
-            ("x11", "X11 — mais completo (multimonitor, barra flutuante)"),
-            ("sdl", "SDL3 — Wayland nativo, nitidez em HiDPI"),
+            ("embedded", "Na janela do CapivaRDP (recomendado)"),
+            ("x11", "Janela X11 separada (XWayland)"),
+            ("sdl", "Janela SDL3 separada (Wayland nativo)"),
         ],
         &prefs.engine,
     );

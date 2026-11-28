@@ -31,6 +31,11 @@ pub enum Event {
     /// Gateway / server consent message, answer "Y" or "N".
     Consent { text: String },
     Exited { code: i32, kind: ExitKind, message: String },
+    /// Embedded only: credentials needed mid-connection (answer_auth).
+    Authenticate { gateway: bool },
+    /// Embedded only: header menu actions.
+    RequestSendFiles,
+    RequestLog,
 }
 
 type Handler = Box<dyn Fn(&Session, Event)>;
@@ -148,6 +153,7 @@ impl Session {
             self.engine,
             self.transfer_dir.as_deref(),
             crate::APP_ID,
+            None,
         );
         self.append_log(&format!("» {} {}\n", binary, rdp::redact(&args)));
 
