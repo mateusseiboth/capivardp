@@ -10,7 +10,7 @@
 
 | | |
 |---|---|
-| **Vídeo** | H.264 AVC444 / AVC420 (FFmpeg com VA-API + fallback OpenH264), RemoteFX, Progressive |
+| **Vídeo** | H.264 AVC444 / AVC420 (FFmpeg da extensão codecs-extra, com VA-API), RemoteFX, Progressive |
 | **Tela** | Janela, tela cheia, todos os monitores ou monitores escolhidos, span, resolução dinâmica, escala HiDPI |
 | **Arquivos** | Arraste arquivos para a janela → aparecem em `\\tsclient\CapivaRDP` **e** na área de transferência (Ctrl+V na sessão) |
 | **Área de transferência** | Texto, imagens e arquivos |
@@ -33,7 +33,7 @@ flatpak run org.flatpak.Builder --user --install --force-clean build-dir io.gith
 flatpak run io.github.mateusseiboth.CapivaRDP
 ```
 
-O primeiro build compila OpenH264, pcsc-lite e FreeRDP 3.33 (alguns minutos); os seguintes reaproveitam o cache.
+O primeiro build compila pcsc-lite e FreeRDP 3.33 (alguns minutos); os seguintes reaproveitam o cache.
 O build do app é offline: as crates vêm de `cargo-sources.json`. Depois de mudar dependências, rode `./gen-cargo-sources.sh`.
 
 ## Desenvolvimento
@@ -63,6 +63,12 @@ src/
   transfer.rs   cópia para a pasta de transferência
 ```
 
+## Publicação no Flathub
+
+- `build-aux/demo/screenshots.sh` abre o app com conexões de demonstração (as suas não são tocadas) para tirar as capturas da loja — salve em `data/screenshots/` (`connections.png`, `editor.png`, `session.png`).
+- `build-aux/flathub/make-manifest.sh v0.1.0` gera o manifesto de envio a partir da tag publicada.
+- `build-aux/flathub/PR.md` tem o passo a passo e o texto do pull request.
+
 ## Limitações conhecidas
 
 - Copiar arquivos **da máquina remota para cá** pela área de transferência precisa de FUSE, indisponível no sandbox. Use a pasta `\\tsclient\CapivaRDP` nesse sentido.
@@ -71,4 +77,4 @@ src/
 
 ## Licença
 
-GPL-3.0-or-later. FreeRDP é Apache-2.0; OpenH264 é BSD-2-Clause.
+GPL-3.0-or-later. FreeRDP é Apache-2.0.

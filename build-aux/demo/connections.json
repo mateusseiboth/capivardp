@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "connections": [
+    { "id": "demo01", "name": "Escritório — Windows 11", "host": "desktop-escritorio.lan", "username": "ana", "domain": "EMPRESA", "group": "Trabalho", "codec": "avc444" },
+    { "id": "demo02", "name": "Servidor de arquivos", "host": "srv-arquivos.empresa.com.br", "username": "administrador", "group": "Trabalho", "gateway_enabled": true, "gateway_host": "gw.empresa.com.br" },
+    { "id": "demo03", "name": "Planilhas (RemoteApp)", "host": "rds.empresa.com.br", "username": "ana", "group": "Trabalho", "remote_app": "excel" },
+    { "id": "demo04", "name": "Estação de render", "host": "10.0.0.42", "port": 3390, "username": "ana", "group": "Laboratório", "display_mode": "multimon" },
+    { "id": "demo05", "name": "PC da sala", "host": "pc-sala.local", "username": "ana", "group": "Casa" },
+    { "id": "demo06", "name": "Notebook antigo", "host": "192.168.1.30", "username": "ana", "group": "Casa", "codec": "progressive" }
+  ]
+}

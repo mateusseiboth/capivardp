@@ -1,28 +1,85 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Mateus Seiboth -->
 <component type="desktop-application">
   <id>io.github.mateusseiboth.CapivaRDP</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
+
   <name>CapivaRDP</name>
-  <summary>Modern remote desktop client for GNOME</summary>
-  <summary xml:lang="pt_BR">Cliente moderno de área de trabalho remota para GNOME</summary>
-  <description>
-    <p xml:lang="pt_BR">CapivaRDP é um cliente RDP construído sobre o FreeRDP, com tudo o que você precisa:</p>
-    <p>CapivaRDP is an RDP client built on FreeRDP, with everything you need:</p>
-    <ul>
-      <li>H.264 (AVC444/AVC420) graphics with hardware decoding</li>
-      <li>Multiple monitors, dynamic resolution and HiDPI</li>
-      <li>Clipboard with files, drag and drop file transfer</li>
-      <li>Audio, microphone, webcam, printers, smartcards and USB</li>
-      <li>Shared folders, RD Gateway, RemoteApp and Wake-on-LAN</li>
-      <li>Passwords stored in the system keyring</li>
-    </ul>
-  </description>
-  <launchable type="desktop-id">io.github.mateusseiboth.CapivaRDP.desktop</launchable>
+  <summary>Connect to remote desktops over RDP</summary>
+  <summary xml:lang="pt_BR">Conecte-se a áreas de trabalho remotas via RDP</summary>
+
   <developer id="io.github.mateusseiboth">
     <name>Mateus Seiboth</name>
   </developer>
+
+  <description>
+    <p>
+      CapivaRDP is a remote desktop client for Windows and other RDP servers, built on FreeRDP.
+      Sessions open inside the app window: go back to your connection list at any time without
+      disconnecting, and return with a click.
+    </p>
+    <p xml:lang="pt_BR">
+      O CapivaRDP é um cliente de área de trabalho remota para Windows e outros servidores RDP,
+      construído sobre o FreeRDP. As sessões abrem dentro da janela do app: volte para a lista de
+      conexões a qualquer momento sem desconectar e retorne com um clique.
+    </p>
+    <ul>
+      <li>H.264 graphics (AVC444 and AVC420) with hardware decoding</li>
+      <li xml:lang="pt_BR">Gráficos H.264 (AVC444 e AVC420) com decodificação por hardware</li>
+      <li>Dynamic resolution, HiDPI scaling and multiple monitors</li>
+      <li xml:lang="pt_BR">Resolução dinâmica, escala HiDPI e múltiplos monitores</li>
+      <li>Clipboard with text, images and files</li>
+      <li xml:lang="pt_BR">Área de transferência com texto, imagens e arquivos</li>
+      <li>Drag and drop files into the window to send them to the session</li>
+      <li xml:lang="pt_BR">Arraste arquivos para a janela para enviá-los à sessão</li>
+      <li>Audio, microphone, webcam, printers, smartcards and USB devices</li>
+      <li xml:lang="pt_BR">Som, microfone, webcam, impressoras, smartcards e dispositivos USB</li>
+      <li>Shared folders, RD Gateway, RemoteApp and Wake-on-LAN</li>
+      <li xml:lang="pt_BR">Pastas compartilhadas, RD Gateway, RemoteApp e Wake-on-LAN</li>
+      <li>Import and export .rdp files</li>
+      <li xml:lang="pt_BR">Importação e exportação de arquivos .rdp</li>
+      <li>Passwords stored in the system keyring</li>
+      <li xml:lang="pt_BR">Senhas guardadas no chaveiro do sistema</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.mateusseiboth.CapivaRDP.desktop</launchable>
+
+  <url type="homepage">https://github.com/mateusseiboth/capivardp</url>
+  <url type="bugtracker">https://github.com/mateusseiboth/capivardp/issues</url>
+  <url type="vcs-browser">https://github.com/mateusseiboth/capivardp</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Connection list</caption>
+      <caption xml:lang="pt_BR">Lista de conexões</caption>
+      <image>https://raw.githubusercontent.com/mateusseiboth/capivardp/v0.1.0/data/screenshots/connections.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Connection settings</caption>
+      <caption xml:lang="pt_BR">Configurações da conexão</caption>
+      <image>https://raw.githubusercontent.com/mateusseiboth/capivardp/v0.1.0/data/screenshots/editor.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A remote session inside the window</caption>
+      <caption xml:lang="pt_BR">Uma sessão remota dentro da janela</caption>
+      <image>https://raw.githubusercontent.com/mateusseiboth/capivardp/v0.1.0/data/screenshots/session.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#d9c6ff</color>
+    <color type="primary" scheme_preference="dark">#3d1f73</color>
+  </branding>
+
   <content_rating type="oars-1.1"/>
+
+  <provides>
+    <binary>capivardp</binary>
+    <mediatype>application/x-rdp</mediatype>
+  </provides>
+
   <supports>
     <control>pointing</control>
     <control>keyboard</control>
@@ -30,11 +87,34 @@
   <requires>
     <display_length compare="ge">360</display_length>
   </requires>
+  <recommends>
+    <internet>always</internet>
+  </recommends>
+
   <categories>
     <category>Network</category>
     <category>RemoteAccess</category>
   </categories>
+  <keywords>
+    <keyword>rdp</keyword>
+    <keyword>remote desktop</keyword>
+    <keyword>windows</keyword>
+    <keyword>freerdp</keyword>
+    <keyword xml:lang="pt_BR">área de trabalho remota</keyword>
+  </keywords>
+
   <releases>
-    <release version="0.1.0" date="2026-11-27"/>
+    <release version="0.1.0" date="2026-11-27">
+      <description>
+        <p>First release.</p>
+        <ul>
+          <li>Sessions inside the app window, with detach and re-attach</li>
+          <li>H.264 graphics, dynamic resolution and a pixel-exact view</li>
+          <li>Clipboard with text, images and files; drag and drop file transfer</li>
+          <li>Audio, microphone, webcam, printers, smartcards, USB and shared folders</li>
+          <li>RD Gateway, RemoteApp, Wake-on-LAN and .rdp files</li>
+        </ul>
+      </description>
+    </release>
   </releases>
 </component>

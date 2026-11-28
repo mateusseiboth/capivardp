@@ -264,7 +264,10 @@ pub fn default_transfer_dir() -> PathBuf {
 }
 
 pub fn config_dir() -> PathBuf {
-    let dir = glib::user_config_dir().join("capivardp");
+    // CAPIVARDP_CONFIG_DIR: alternate profile (e.g. demo data for screenshots).
+    let dir = std::env::var_os("CAPIVARDP_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| glib::user_config_dir().join("capivardp"));
     let _ = std::fs::create_dir_all(&dir);
     dir
 }

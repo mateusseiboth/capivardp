@@ -6,6 +6,18 @@ sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: capivardp
 
+# Full FFmpeg (H.264 decoding). Declared here so Flatpak installs it with
+# the app; the runtime mounts it too and adds it to the library path.
+add-extensions:
+  org.freedesktop.Platform.codecs-extra:
+    directory: lib/codecs-extra
+    version: 26.08-extra
+    add-ld-path: lib
+    autodownload: true
+    autodelete: false
+cleanup-commands:
+  - mkdir -p /app/lib/codecs-extra
+
 finish-args:
   - --share=network
   - --share=ipc
@@ -18,8 +30,6 @@ finish-args:
   - --socket=cups           # printer redirection
   - --filesystem=home       # shared folders / file transfer
   - --filesystem=/run/media
-  - --filesystem=/media
-  - --env=FREERDP_LOG_LEVEL=WARN
 
 cleanup:
   - /include
@@ -30,16 +40,6 @@ cleanup:
   - '*.la'
 
 modules:
-  - name: openh264
-    buildsystem: meson
-    config-opts:
-      - -Dtests=disabled
-      - -Dbuildtype=release
-    sources:
-      - type: git
-        url: https://github.com/cisco/openh264.git
-        tag: v2.7.0
-
   - name: pcsc-lite
     buildsystem: meson
     config-opts:
@@ -80,13 +80,13 @@ modules:
       - -DWITH_CLIENT_SDL2=OFF
       - -DWITH_CLIENT_SDL_VERSIONED=OFF
       - -DWITH_INSTALL_CLIENT_DESKTOP_FILES=OFF
-      # Codecs: H.264 via FFmpeg (VA-API hw decode) with OpenH264 fallback
+      # Codecs: H.264 via FFmpeg from the codecs-extra extension (VA-API hw decode)
       - -DWITH_FFMPEG=ON
       - -DWITH_VIDEO_FFMPEG=ON
       - -DWITH_DSP_FFMPEG=ON
       - -DWITH_FFMPEG_HWACCEL=ON
       - -DWITH_SWSCALE=ON
-      - -DWITH_OPENH264=ON
+      - -DWITH_OPENH264=OFF
       - -DWITH_OPUS=ON
       - -DWITH_SIMD=ON
       # Devices
